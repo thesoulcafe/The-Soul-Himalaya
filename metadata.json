@@ -1,0 +1,7 @@
+{
+  "name": "Remix: The Soul Himalaya",
+  "description": "A multi-experience travel and lifestyle brand based in Parvati Valley, Himachal Pradesh. Tours, WFH stays, Yoga, Meditation, Treks, and Adventure Sports.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

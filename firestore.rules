@@ -1,0 +1,166 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required, email format)
+    //   - displayName: string (optional)
+    //   - photoURL: string (optional)
+    //   - role: string (required, ['user', 'admin'])
+    //   - loyaltyPoints: number (optional)
+    //
+    // Collection: bookings
+    // Fields:
+    //   - userId: string (required, matches auth.uid)
+    //   - userName: string (required)
+    //   - userEmail: string (required)
+    //   - serviceType: string (required, ['tour', 'trek', 'wfh', 'yoga', 'meditation', 'adventure', 'shop'])
+    //   - serviceName: string (required)
+    //   - date: string (required, ISO date)
+    //   - guests: number (required, > 0)
+    //   - status: string (required, ['pending', 'confirmed', 'cancelled'])
+    //   - totalPrice: number (required)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: content
+    // Fields:
+    //   - type: string (required, ['tour', 'trek', 'shop_item', 'service'])
+    //   - data: map (required, contains the details of the item)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: messages
+    // Fields:
+    //   - userId: string (optional)
+    //   - userName: string (required)
+    //   - userEmail: string (required)
+    //   - subject: string (required)
+    //   - message: string (required)
+    //   - status: string (required, ['unread', 'read', 'replied'])
+    //   - createdAt: timestamp (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (
+          (request.auth.token.email == "piyushbishnoi6167@gmail.com" && request.auth.token.email_verified == true) ||
+          (request.auth.token.email == "piush10122001@gmail.com" && request.auth.token.email_verified == true) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+        );
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDate(dateStr) {
+      return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'loyaltyPoints', 'isBlocked', 'createdAt', 'phone']) &&
+             data.uid is string && data.uid == request.auth.uid &&
+             isValidEmail(data.email) &&
+             data.role in ['user', 'admin'] &&
+             (!('isBlocked' in data) || data.isBlocked is bool) &&
+             (!('createdAt' in data) || data.createdAt is string) &&
+             (!('phone' in data) || data.phone is string) &&
+             (!('loyaltyPoints' in data) || data.loyaltyPoints is number);
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['userId', 'userName', 'userEmail', 'serviceType', 'serviceName', 'date', 'guests', 'status', 'totalPrice', 'createdAt']) &&
+             data.userId == request.auth.uid &&
+             data.userName is string && data.userName.size() < 100 &&
+             isValidEmail(data.userEmail) &&
+             data.serviceType in ['tour', 'trek', 'wfh', 'yoga', 'meditation', 'adventure', 'shop'] &&
+             isValidDate(data.date) &&
+             data.guests is number && data.guests > 0 &&
+             data.status in ['pending', 'confirmed', 'cancelled'] &&
+             data.totalPrice is number &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['userId', 'userName', 'rating', 'comment', 'serviceId', 'serviceType', 'createdAt']) &&
+             data.userId == request.auth.uid &&
+             data.userName is string && data.userName.size() < 100 &&
+             data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() < 1000 &&
+             data.serviceId is string &&
+             data.serviceType is string &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['userName', 'userEmail', 'subject', 'message', 'status', 'createdAt']) &&
+             data.userName is string && data.userName.size() < 100 &&
+             isValidEmail(data.userEmail) &&
+             data.subject is string && data.subject.size() < 200 &&
+             data.message is string && data.message.size() < 5000 &&
+             data.status in ['unread', 'read', 'replied'] &&
+             data.createdAt is timestamp &&
+             (!('userId' in data) || data.userId is string);
+    }
+
+    // ===============================================================
+    // Match Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == 'user' || isAdmin());
+      allow update: if (isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == resource.data.role) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidBooking(request.resource.data);
+      allow update: if isAdmin() || (isOwner(resource.data.userId) && isValidBooking(request.resource.data) && request.resource.data.status == resource.data.status);
+      allow delete: if isAdmin();
+    }
+
+    match /content/{itemId} {
+      allow read: if true; // Publicly readable
+      allow write: if isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && isValidReview(request.resource.data);
+      allow update: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin()) && isValidReview(request.resource.data);
+      allow delete: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    match /messages/{messageId} {
+      allow read: if isAdmin();
+      allow create: if isValidMessage(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+  }
+}
